@@ -87,10 +87,23 @@ class TreasuryApiClient {
   }
 
   /**
+   * Inspect a parsed response body for a top-level `error` field.
+   * A 200 response that carries `{ error: "..." }` is treated as a failure
+   * so callers receive a thrown Error rather than a silently bad payload (#1352).
+   */
+  private checkBodyError(body: unknown): void {
+    if (body !== null && typeof body === 'object' && 'error' in body) {
+      const msg = (body as Record<string, unknown>).error;
+      throw new Error(typeof msg === 'string' ? msg : String(msg));
+    }
+  }
+
+  /**
    * Get current treasury balances across all assets
    */
   async getBalances(): Promise<TokenBalance[]> {
     const response = await this.api.get<TokenBalance[]>('/treasury/balances');
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -105,6 +118,7 @@ class TreasuryApiClient {
     toDate?: number;
   }): Promise<{ sweeps: FeeSweep[]; total: number }> {
     const response = await this.api.get('/treasury/fee-sweeps', { params });
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -119,6 +133,7 @@ class TreasuryApiClient {
     toDate?: number;
   }): Promise<{ grants: GrantDisbursement[]; total: number }> {
     const response = await this.api.get('/treasury/grants', { params });
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -131,6 +146,7 @@ class TreasuryApiClient {
     outcome?: string;
   }): Promise<{ proposals: GovernanceOutcome[]; total: number }> {
     const response = await this.api.get('/treasury/governance', { params });
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -139,6 +155,7 @@ class TreasuryApiClient {
    */
   async getStats(): Promise<TreasuryStats> {
     const response = await this.api.get<TreasuryStats>('/treasury/stats');
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -147,6 +164,7 @@ class TreasuryApiClient {
    */
   async getFeeSweepByTxHash(txHash: string): Promise<FeeSweep> {
     const response = await this.api.get<FeeSweep>(`/treasury/fee-sweeps/${txHash}`);
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -155,6 +173,7 @@ class TreasuryApiClient {
    */
   async getGrantById(id: string): Promise<GrantDisbursement> {
     const response = await this.api.get<GrantDisbursement>(`/treasury/grants/${id}`);
+    this.checkBodyError(response.data);
     return response.data;
   }
 
@@ -163,6 +182,7 @@ class TreasuryApiClient {
    */
   async getProposalById(id: number): Promise<GovernanceOutcome> {
     const response = await this.api.get<GovernanceOutcome>(`/treasury/governance/${id}`);
+    this.checkBodyError(response.data);
     return response.data;
   }
 }
