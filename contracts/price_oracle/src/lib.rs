@@ -165,6 +165,23 @@ impl PriceOracleContract {
             return Err(PriceOracleError::InvalidAmount);
         }
 
+        // Reject out-of-order updates: an incoming timestamp must be strictly
+        // newer than the one already stored for this feeder/pair. This prevents
+        // a stale feed from rolling the oracle backwards (#1350).
+        if let Some(existing) = env
+            .storage()
+            .persistent()
+            .get::<_, PriceData>(&DataKey::FeederPrice(
+                base.clone(),
+                quote.clone(),
+                feeder.clone(),
+            ))
+        {
+            if env.ledger().timestamp() <= existing.timestamp {
+                return Err(PriceOracleError::InvoiceExpired);
+            }
+        }
+
         // Check reciprocal consistency if reverse pair exists
         if let Ok(reverse_data) = Self::get_price(env.clone(), quote.clone(), base.clone()) {
             // Expected reciprocal: if P is forward price, reverse should be ~10^14 / P
@@ -1881,5 +1898,59 @@ mod tests {
         // With MAX_FEEDERS feeders and floor=1, get_price must succeed
         let result = client.try_get_price(&base, &quote);
         assert!(result.is_ok(), "get_price must succeed with MAX_FEEDERS feeders");
+    }
+
+    // ── Out-of-order timestamp guard (#1350) ──────────────────────────────────
+
+    /// A second set_price on the same ledger timestamp (same block) must be
+    /// rejected with InvoiceExpired, leaving the stored price untouched.
+    #[test]
+    fn test_set_price_same_timestamp_rejected() {
+        let (env, _admin, feeder, client) = setup();
+        let base = Symbol::new(&env, "BTC");
+        let quote = Symbol::new(&env, "USDC");
+
+        // First submission always succeeds.
+        client.set_price(&feeder, &base, &quote, &50_000_000_000i128);
+
+        // Second submission at the same ledger timestamp must be rejected.
+        let result = client.try_set_price(&feeder, &base, &quote, &99_000_000_000i128);
+        assert!(
+            result.is_err(),
+            "Same-timestamp update must be rejected (#1350)"
+        );
+
+        // Stored price must be unchanged.
+        let stored = client.get_price(&base, &quote);
+        assert_eq!(
+            stored.price, 50_000_000_000i128,
+            "Stored price must not be overwritten by rejected update"
+        );
+    }
+
+    /// An update with a strictly newer timestamp must be accepted.
+    #[test]
+    fn test_set_price_newer_timestamp_accepted() {
+        use soroban_sdk::testutils::{Ledger, LedgerInfo};
+        let (env, _admin, feeder, client) = setup();
+        let base = Symbol::new(&env, "BTC");
+        let quote = Symbol::new(&env, "USDC");
+
+        client.set_price(&feeder, &base, &quote, &50_000_000_000i128);
+
+        // Advance ledger time by 1 second.
+        env.ledger().set(LedgerInfo {
+            timestamp: env.ledger().timestamp() + 1,
+            protocol_version: 21,
+            sequence_number: 2,
+            network_id: Default::default(),
+            base_reserve: 10,
+            min_temp_entry_ttl: 1000,
+            min_persistent_entry_ttl: 1000,
+            max_entry_ttl: 100_000,
+        });
+
+        let result = client.try_set_price(&feeder, &base, &quote, &51_000_000_000i128);
+        assert!(result.is_ok(), "Update with a newer timestamp must be accepted");
     }
 }
